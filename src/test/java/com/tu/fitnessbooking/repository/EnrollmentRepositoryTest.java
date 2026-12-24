@@ -8,6 +8,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Set;
 
+import org.hibernate.Hibernate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,6 +17,8 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.test.context.ActiveProfiles;
 
 import com.tu.fitnessbooking.config.JpaAuditingConfig;
@@ -123,6 +126,33 @@ class EnrollmentRepositoryTest {
 
         assertThatThrownBy(() -> enrollmentRepository.saveAndFlush(duplicate))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void listsForSessionWithDetailsLoaded() {
+        enrollmentRepository.saveAndFlush(enrollment());
+        entityManager.clear();
+
+        Page<Enrollment> page = enrollmentRepository.findByTrainingSessionId(session.getId(), PageRequest.of(0, 10));
+
+        assertThat(page.getTotalElements()).isEqualTo(1);
+        Enrollment found = page.getContent().getFirst();
+        assertThat(Hibernate.isInitialized(found.getMember())).isTrue();
+        assertThat(Hibernate.isInitialized(found.getTrainingSession().getGym())).isTrue();
+        assertThat(Hibernate.isInitialized(found.getTrainingSession().getWorkoutType())).isTrue();
+        assertThat(Hibernate.isInitialized(found.getMembershipCard().getCardPlan())).isTrue();
+    }
+
+    @Test
+    void listsForMemberAndFindsWithDetails() {
+        Enrollment saved = enrollmentRepository.saveAndFlush(enrollment());
+        entityManager.clear();
+
+        assertThat(enrollmentRepository.findByMemberId(member.getId(), PageRequest.of(0, 10)).getContent())
+                .extracting(Enrollment::getId).containsExactly(saved.getId());
+        assertThat(enrollmentRepository.findByMemberId(member.getId() + 100, PageRequest.of(0, 10))).isEmpty();
+        Enrollment found = enrollmentRepository.findWithDetailsById(saved.getId()).orElseThrow();
+        assertThat(Hibernate.isInitialized(found.getTrainingSession().getGym())).isTrue();
     }
 
     private Enrollment enrollment() {
