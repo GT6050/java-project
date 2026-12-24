@@ -1,0 +1,136 @@
+package com.tu.fitnessbooking.repository;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
+import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
+import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.context.ActiveProfiles;
+
+import com.tu.fitnessbooking.config.JpaAuditingConfig;
+import com.tu.fitnessbooking.model.CardPlan;
+import com.tu.fitnessbooking.model.Enrollment;
+import com.tu.fitnessbooking.model.EnrollmentStatus;
+import com.tu.fitnessbooking.model.Gym;
+import com.tu.fitnessbooking.model.Member;
+import com.tu.fitnessbooking.model.MembershipCard;
+import com.tu.fitnessbooking.model.Trainer;
+import com.tu.fitnessbooking.model.TrainingSession;
+import com.tu.fitnessbooking.model.WorkoutLevel;
+import com.tu.fitnessbooking.model.WorkoutType;
+
+@DataJpaTest
+@AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
+@Import(JpaAuditingConfig.class)
+@ActiveProfiles("test")
+class EnrollmentRepositoryTest {
+
+    private static final LocalDateTime START = LocalDateTime.of(2027, 1, 5, 18, 0);
+
+    @Autowired
+    private EnrollmentRepository enrollmentRepository;
+
+    @Autowired
+    private TestEntityManager entityManager;
+
+    private TrainingSession session;
+    private Member member;
+    private MembershipCard card;
+
+    @BeforeEach
+    void setUp() {
+        Gym gym = new Gym();
+        gym.setName("Center");
+        gym.setAddress("1 Vitosha Blvd");
+        gym.setCity("Sofia");
+        gym.setMaxCapacity(20);
+        entityManager.persist(gym);
+
+        WorkoutType yoga = new WorkoutType();
+        yoga.setName("Yoga");
+        yoga.setLevel(WorkoutLevel.BEGINNER);
+        entityManager.persist(yoga);
+
+        Trainer trainer = new Trainer();
+        trainer.setFirstName("Elena");
+        trainer.setLastName("Stoyanova");
+        trainer.setEmail("elena.stoyanova@example.com");
+        trainer.setWorkoutTypes(Set.of(yoga));
+        entityManager.persist(trainer);
+
+        session = new TrainingSession();
+        session.setGym(gym);
+        session.setTrainer(trainer);
+        session.setWorkoutType(yoga);
+        session.setStartsAt(START);
+        session.setEndsAt(START.plusHours(1));
+        session.setCapacity(10);
+        session.setAvailableSpots(10);
+        entityManager.persist(session);
+
+        member = new Member();
+        member.setFirstName("Ivan");
+        member.setLastName("Petrov");
+        member.setEmail("ivan.petrov@example.com");
+        entityManager.persist(member);
+
+        CardPlan cardPlan = new CardPlan();
+        cardPlan.setName("Standard 8");
+        cardPlan.setVisits(8);
+        cardPlan.setValidityDays(30);
+        cardPlan.setPrice(new BigDecimal("64.00"));
+        entityManager.persist(cardPlan);
+
+        card = new MembershipCard();
+        card.setMember(member);
+        card.setCardPlan(cardPlan);
+        card.setRemainingVisits(8);
+        card.setValidFrom(LocalDate.of(2027, 1, 1));
+        card.setValidUntil(LocalDate.of(2027, 1, 31));
+        card.setPricePaid(new BigDecimal("64.00"));
+        entityManager.persist(card);
+    }
+
+    @Test
+    void savesEnrolledEnrollmentWithRelations() {
+        Enrollment saved = enrollmentRepository.saveAndFlush(enrollment());
+        entityManager.clear();
+
+        Enrollment found = enrollmentRepository.findById(saved.getId()).orElseThrow();
+        assertThat(found.getStatus()).isEqualTo(EnrollmentStatus.ENROLLED);
+        assertThat(found.getCancelledAt()).isNull();
+        assertThat(found.getMember().getEmail()).isEqualTo("ivan.petrov@example.com");
+        assertThat(found.getTrainingSession().getStartsAt()).isEqualTo(START);
+        assertThat(found.getMembershipCard().getRemainingVisits()).isEqualTo(8);
+    }
+
+    @Test
+    void rejectsSecondEnrollmentOfSameMemberForSameSession() {
+        enrollmentRepository.saveAndFlush(enrollment());
+        Enrollment duplicate = enrollment();
+        duplicate.setStatus(EnrollmentStatus.CANCELLED);
+
+        assertThatThrownBy(() -> enrollmentRepository.saveAndFlush(duplicate))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private Enrollment enrollment() {
+        Enrollment enrollment = new Enrollment();
+        enrollment.setMember(member);
+        enrollment.setTrainingSession(session);
+        enrollment.setMembershipCard(card);
+        return enrollment;
+    }
+
+}
