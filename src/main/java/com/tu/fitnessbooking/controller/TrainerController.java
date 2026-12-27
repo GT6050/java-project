@@ -61,7 +61,7 @@ public class TrainerController {
     @ApiResponse(responseCode = "200", description = "Trainer updated")
     @ApiResponse(responseCode = "400", description = "Invalid request")
     @ApiResponse(responseCode = "404", description = "Trainer or workout type not found")
-    @ApiResponse(responseCode = "409", description = "Another trainer already uses this email")
+    @ApiResponse(responseCode = "409", description = "Another trainer already uses this email, or a removed workout type has upcoming sessions")
     public TrainerResponse update(@PathVariable Long id, @Valid @RequestBody TrainerRequest request) {
         return trainerService.update(id, request);
     }

@@ -8,6 +8,8 @@ import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.data.jpa.test.autoconfigure.DataJpaTest;
 import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabase;
@@ -23,6 +25,8 @@ import com.tu.fitnessbooking.model.Trainer;
 import com.tu.fitnessbooking.model.TrainingSession;
 import com.tu.fitnessbooking.model.WorkoutLevel;
 import com.tu.fitnessbooking.model.WorkoutType;
+
+import jakarta.persistence.LockModeType;
 
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
@@ -99,6 +103,58 @@ class TrainingSessionRepositoryTest {
 
         assertThatThrownBy(() -> workoutTypeRepository.saveAndFlush(duplicate))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @ParameterizedTest(name = "{0} to {1} min: {2}")
+    @CsvSource({
+            "-30, 30, true",
+            "30, 90, true",
+            "15, 45, true",
+            "-30, 90, true",
+            "0, 60, true",
+            "60, 120, false",
+            "-60, 0, false"
+    })
+    void findsOverlappingSessions(int from, int to, boolean expected) {
+        TrainingSession saved = sessionRepository.saveAndFlush(session(START, START.plusHours(1), 10, 10));
+        LocalDateTime startsAt = START.plusMinutes(from);
+        LocalDateTime endsAt = START.plusMinutes(to);
+
+        assertThat(sessionRepository.existsOverlapping(trainer.getId(), startsAt, endsAt, null)).isEqualTo(expected);
+        assertThat(sessionRepository.existsOverlapping(trainer.getId(), startsAt, endsAt, saved.getId())).isFalse();
+        assertThat(sessionRepository.existsOverlapping(trainer.getId() + 1, startsAt, endsAt, null)).isFalse();
+    }
+
+    @Test
+    void ignoresCancelledSessionsInOverlapCheck() {
+        TrainingSession cancelled = session(START, START.plusHours(1), 10, 10);
+        cancelled.setStatus(SessionStatus.CANCELLED);
+        sessionRepository.saveAndFlush(cancelled);
+
+        assertThat(sessionRepository.existsOverlapping(trainer.getId(), START, START.plusHours(1), null)).isFalse();
+    }
+
+    @Test
+    void findsUpcomingSessionsOfRemovedWorkoutTypes() {
+        sessionRepository.saveAndFlush(session(START, START.plusHours(1), 10, 10));
+
+        assertThat(hasUpcomingOutside(Set.of(yoga.getId() + 1), START.minusDays(1))).isTrue();
+        assertThat(hasUpcomingOutside(Set.of(yoga.getId()), START.minusDays(1))).isFalse();
+        assertThat(hasUpcomingOutside(Set.of(yoga.getId() + 1), START.plusDays(1))).isFalse();
+    }
+
+    @Test
+    void locksSessionById() {
+        TrainingSession saved = sessionRepository.saveAndFlush(session(START, START.plusHours(1), 10, 10));
+        entityManager.clear();
+
+        TrainingSession locked = sessionRepository.findByIdForUpdate(saved.getId()).orElseThrow();
+        assertThat(entityManager.getEntityManager().getLockMode(locked)).isEqualTo(LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    private boolean hasUpcomingOutside(Set<Long> workoutTypeIds, LocalDateTime now) {
+        return sessionRepository.existsByTrainerIdAndWorkoutTypeIdNotInAndStatusAndStartsAtAfter(trainer.getId(),
+                workoutTypeIds, SessionStatus.SCHEDULED, now);
     }
 
     private TrainingSession session(LocalDateTime startsAt, LocalDateTime endsAt, int capacity, int availableSpots) {

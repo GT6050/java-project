@@ -7,6 +7,10 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -23,6 +27,7 @@ import com.tu.fitnessbooking.dto.TrainerResponse;
 import com.tu.fitnessbooking.exception.ConflictException;
 import com.tu.fitnessbooking.exception.ResourceNotFoundException;
 import com.tu.fitnessbooking.mapper.TrainerMapper;
+import com.tu.fitnessbooking.model.SessionStatus;
 import com.tu.fitnessbooking.model.Trainer;
 import com.tu.fitnessbooking.model.WorkoutLevel;
 import com.tu.fitnessbooking.model.WorkoutType;
@@ -35,6 +40,7 @@ class TrainerServiceTest {
 
     private static final TrainerRequest REQUEST =
             new TrainerRequest("Ivan", "Petrov", "ivan@example.com", "Yoga coach", Set.of(1L, 2L));
+    private static final Clock CLOCK = Clock.fixed(Instant.parse("2027-01-04T08:00:00Z"), ZoneOffset.UTC);
 
     @Mock
     private TrainerRepository trainerRepository;
@@ -50,7 +56,7 @@ class TrainerServiceTest {
     @BeforeEach
     void setUp() {
         trainerService = new TrainerService(trainerRepository, workoutTypeRepository, sessionRepository,
-                Mappers.getMapper(TrainerMapper.class));
+                Mappers.getMapper(TrainerMapper.class), CLOCK);
     }
 
     @Test
@@ -94,7 +100,7 @@ class TrainerServiceTest {
     void updateReplacesWorkoutTypes() {
         Trainer trainer = trainer(1L);
         trainer.setWorkoutTypes(Set.of(workoutType(3L, "Crossfit")));
-        when(trainerRepository.findById(1L)).thenReturn(Optional.of(trainer));
+        when(trainerRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(trainer));
         when(trainerRepository.existsByEmailAndIdNot("ivan@example.com", 1L)).thenReturn(false);
         when(workoutTypeRepository.findAllById(REQUEST.workoutTypeIds()))
                 .thenReturn(List.of(workoutType(1L, "Yoga"), workoutType(2L, "Pilates")));
@@ -107,8 +113,18 @@ class TrainerServiceTest {
     }
 
     @Test
+    void updateRejectsRemovedWorkoutTypeWithUpcomingSessions() {
+        when(trainerRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(trainer(1L)));
+        when(sessionRepository.existsByTrainerIdAndWorkoutTypeIdNotInAndStatusAndStartsAtAfter(1L,
+                REQUEST.workoutTypeIds(), SessionStatus.SCHEDULED, LocalDateTime.now(CLOCK))).thenReturn(true);
+
+        assertThatThrownBy(() -> trainerService.update(1L, REQUEST)).isInstanceOf(ConflictException.class);
+        verify(trainerRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void updateRejectsEmailOfAnotherTrainer() {
-        when(trainerRepository.findById(1L)).thenReturn(Optional.of(trainer(1L)));
+        when(trainerRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(trainer(1L)));
         when(trainerRepository.existsByEmailAndIdNot("ivan@example.com", 1L)).thenReturn(true);
 
         assertThatThrownBy(() -> trainerService.update(1L, REQUEST)).isInstanceOf(ConflictException.class);
