@@ -7,9 +7,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.tu.fitnessbooking.dto.SessionRequest;
 import com.tu.fitnessbooking.dto.SessionResponse;
+import com.tu.fitnessbooking.exception.ConflictException;
 import com.tu.fitnessbooking.exception.ResourceNotFoundException;
 import com.tu.fitnessbooking.mapper.SessionMapper;
 import com.tu.fitnessbooking.model.Gym;
+import com.tu.fitnessbooking.model.SessionStatus;
 import com.tu.fitnessbooking.model.Trainer;
 import com.tu.fitnessbooking.model.TrainingSession;
 import com.tu.fitnessbooking.model.WorkoutType;
@@ -33,13 +35,7 @@ public class SessionService {
     @Transactional
     public SessionResponse create(SessionRequest request) {
         TrainingSession session = new TrainingSession();
-        session.setGym(findGym(request.gymId()));
-        session.setTrainer(findTrainer(request.trainerId()));
-        session.setWorkoutType(findWorkoutType(request.workoutTypeId()));
-        session.setStartsAt(request.startsAt());
-        session.setEndsAt(request.endsAt());
-        session.setCapacity(request.capacity());
-        session.setAvailableSpots(request.capacity());
+        apply(request, session, 0);
         return sessionMapper.toResponse(sessionRepository.save(session));
     }
 
@@ -47,7 +43,7 @@ public class SessionService {
     public SessionResponse get(Long id) {
         return sessionRepository.findWithDetailsById(id)
                 .map(sessionMapper::toResponse)
-                .orElseThrow(() -> new ResourceNotFoundException("Training session " + id + " not found"));
+                .orElseThrow(() -> notFound(id));
     }
 
     @Transactional(readOnly = true)
@@ -55,13 +51,70 @@ public class SessionService {
         return sessionRepository.findAll(pageable).map(sessionMapper::toResponse);
     }
 
+    @Transactional
+    public SessionResponse update(Long id, SessionRequest request) {
+        TrainingSession session = findForUpdate(id);
+        if (session.getStatus() != SessionStatus.SCHEDULED) {
+            throw new ConflictException("Training session " + id + " is " + session.getStatus());
+        }
+        apply(request, session, session.getCapacity() - session.getAvailableSpots());
+        return sessionMapper.toResponse(sessionRepository.saveAndFlush(session));
+    }
+
+    // Cancelled enrollments free their spot but still reference the session, the foreign key rejects those
+    @Transactional
+    public void delete(Long id) {
+        TrainingSession session = findForUpdate(id);
+        if (session.getAvailableSpots() < session.getCapacity()) {
+            throw new ConflictException("Training session " + id + " has enrollments");
+        }
+        sessionRepository.delete(session);
+    }
+
+    private void apply(SessionRequest request, TrainingSession session, int takenSpots) {
+        Gym gym = findGym(request.gymId());
+        // The lock keeps two requests from giving the trainer overlapping sessions at the same time
+        Trainer trainer = findTrainerForUpdate(request.trainerId());
+        WorkoutType workoutType = findWorkoutType(request.workoutTypeId());
+
+        if (request.capacity() > gym.getMaxCapacity()) {
+            throw new ConflictException("Capacity is over the gym limit of " + gym.getMaxCapacity());
+        }
+        if (request.capacity() < takenSpots) {
+            throw new ConflictException("Capacity is below the " + takenSpots + " taken spots");
+        }
+        if (trainer.getWorkoutTypes().stream().noneMatch(type -> type.getId().equals(workoutType.getId()))) {
+            throw new ConflictException("Trainer " + trainer.getId() + " cannot lead " + workoutType.getName());
+        }
+        if (sessionRepository.existsOverlapping(trainer.getId(), request.startsAt(), request.endsAt(),
+                session.getId())) {
+            throw new ConflictException("Trainer " + trainer.getId() + " has another session at this time");
+        }
+
+        session.setGym(gym);
+        session.setTrainer(trainer);
+        session.setWorkoutType(workoutType);
+        session.setStartsAt(request.startsAt());
+        session.setEndsAt(request.endsAt());
+        session.setCapacity(request.capacity());
+        session.setAvailableSpots(request.capacity() - takenSpots);
+    }
+
+    private TrainingSession findForUpdate(Long id) {
+        return sessionRepository.findByIdForUpdate(id).orElseThrow(() -> notFound(id));
+    }
+
+    private ResourceNotFoundException notFound(Long id) {
+        return new ResourceNotFoundException("Training session " + id + " not found");
+    }
+
     private Gym findGym(Long id) {
         return gymRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Gym " + id + " not found"));
     }
 
-    private Trainer findTrainer(Long id) {
-        return trainerRepository.findById(id)
+    private Trainer findTrainerForUpdate(Long id) {
+        return trainerRepository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Trainer " + id + " not found"));
     }
 

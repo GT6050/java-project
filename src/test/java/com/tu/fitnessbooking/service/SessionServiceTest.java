@@ -21,6 +21,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.tu.fitnessbooking.dto.SessionRequest;
 import com.tu.fitnessbooking.dto.SessionResponse;
+import com.tu.fitnessbooking.exception.ConflictException;
 import com.tu.fitnessbooking.exception.ResourceNotFoundException;
 import com.tu.fitnessbooking.mapper.SessionMapper;
 import com.tu.fitnessbooking.model.Gym;
@@ -72,7 +73,7 @@ class SessionServiceTest {
         trainer.setWorkoutTypes(Set.of(yoga));
 
         lenient().when(gymRepository.findById(1L)).thenReturn(Optional.of(gym));
-        lenient().when(trainerRepository.findById(2L)).thenReturn(Optional.of(trainer));
+        lenient().when(trainerRepository.findByIdForUpdate(2L)).thenReturn(Optional.of(trainer));
         lenient().when(workoutTypeRepository.findById(3L)).thenReturn(Optional.of(yoga));
 
         sessionService = new SessionService(sessionRepository, gymRepository, trainerRepository,
@@ -108,6 +109,102 @@ class SessionServiceTest {
         when(sessionRepository.findWithDetailsById(9L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> sessionService.get(9L)).isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void createRejectsCapacityOverGymLimit() {
+        assertCreateConflict(request(21), "Capacity is over the gym limit of 20");
+    }
+
+    @Test
+    void createRejectsTrainerWhoCannotLeadTheWorkoutType() {
+        trainer.setWorkoutTypes(Set.of());
+
+        assertCreateConflict(REQUEST, "Trainer 2 cannot lead Yoga");
+    }
+
+    @Test
+    void createRejectsOverlappingSessionOfTheTrainer() {
+        when(sessionRepository.existsOverlapping(2L, START, START.plusHours(1), null)).thenReturn(true);
+
+        assertCreateConflict(REQUEST, "Trainer 2 has another session at this time");
+    }
+
+    @Test
+    void updateKeepsTakenSpotsWhenCapacityChanges() {
+        TrainingSession session = existingSession(10, 6);
+        when(sessionRepository.saveAndFlush(session)).thenReturn(session);
+
+        SessionResponse response = sessionService.update(5L, request(15));
+
+        assertThat(response.capacity()).isEqualTo(15);
+        assertThat(response.availableSpots()).isEqualTo(11);
+        verify(sessionRepository).existsOverlapping(2L, START, START.plusHours(1), 5L);
+    }
+
+    @Test
+    void updateAllowsCapacityEqualToTakenSpots() {
+        TrainingSession session = existingSession(10, 6);
+        when(sessionRepository.saveAndFlush(session)).thenReturn(session);
+
+        assertThat(sessionService.update(5L, request(4)).availableSpots()).isZero();
+    }
+
+    @Test
+    void updateRejectsCapacityBelowTakenSpots() {
+        existingSession(10, 6);
+
+        assertThatThrownBy(() -> sessionService.update(5L, request(3)))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage("Capacity is below the 4 taken spots");
+    }
+
+    @Test
+    void updateRejectsOverlapAfterMovingTheSession() {
+        existingSession(10, 10);
+        when(sessionRepository.existsOverlapping(2L, START, START.plusHours(1), 5L)).thenReturn(true);
+
+        assertThatThrownBy(() -> sessionService.update(5L, REQUEST)).isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void updateRejectsCancelledSession() {
+        existingSession(10, 10).setStatus(SessionStatus.CANCELLED);
+
+        assertThatThrownBy(() -> sessionService.update(5L, REQUEST)).isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void deleteRejectsSessionWithTakenSpots() {
+        existingSession(10, 9);
+
+        assertThatThrownBy(() -> sessionService.delete(5L)).isInstanceOf(ConflictException.class);
+        verify(sessionRepository, never()).delete(any());
+    }
+
+    @Test
+    void deleteRemovesSessionWithoutEnrollments() {
+        TrainingSession session = existingSession(10, 10);
+
+        sessionService.delete(5L);
+
+        verify(sessionRepository).delete(session);
+    }
+
+    private void assertCreateConflict(SessionRequest request, String message) {
+        assertThatThrownBy(() -> sessionService.create(request))
+                .isInstanceOf(ConflictException.class)
+                .hasMessage(message);
+        verify(sessionRepository, never()).save(any());
+    }
+
+    private TrainingSession existingSession(int capacity, int availableSpots) {
+        TrainingSession session = new TrainingSession();
+        session.setId(5L);
+        session.setCapacity(capacity);
+        session.setAvailableSpots(availableSpots);
+        when(sessionRepository.findByIdForUpdate(5L)).thenReturn(Optional.of(session));
+        return session;
     }
 
     private static SessionRequest request(int capacity) {

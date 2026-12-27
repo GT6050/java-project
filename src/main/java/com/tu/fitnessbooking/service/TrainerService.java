@@ -1,5 +1,7 @@
 package com.tu.fitnessbooking.service;
 
+import java.time.Clock;
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -14,6 +16,7 @@ import com.tu.fitnessbooking.dto.TrainerResponse;
 import com.tu.fitnessbooking.exception.ConflictException;
 import com.tu.fitnessbooking.exception.ResourceNotFoundException;
 import com.tu.fitnessbooking.mapper.TrainerMapper;
+import com.tu.fitnessbooking.model.SessionStatus;
 import com.tu.fitnessbooking.model.Trainer;
 import com.tu.fitnessbooking.model.WorkoutType;
 import com.tu.fitnessbooking.repository.TrainerRepository;
@@ -30,6 +33,7 @@ public class TrainerService {
     private final WorkoutTypeRepository workoutTypeRepository;
     private final TrainingSessionRepository sessionRepository;
     private final TrainerMapper trainerMapper;
+    private final Clock clock;
 
     @Transactional
     public TrainerResponse create(TrainerRequest request) {
@@ -53,9 +57,13 @@ public class TrainerService {
 
     @Transactional
     public TrainerResponse update(Long id, TrainerRequest request) {
-        Trainer trainer = find(id);
+        Trainer trainer = trainerRepository.findByIdForUpdate(id).orElseThrow(() -> notFound(id));
         if (trainerRepository.existsByEmailAndIdNot(request.email(), id)) {
             throw duplicateEmail(request.email());
+        }
+        if (sessionRepository.existsByTrainerIdAndWorkoutTypeIdNotInAndStatusAndStartsAtAfter(id,
+                request.workoutTypeIds(), SessionStatus.SCHEDULED, LocalDateTime.now(clock))) {
+            throw new ConflictException("Trainer " + id + " has upcoming sessions of a removed workout type");
         }
         trainerMapper.updateEntity(request, trainer);
         trainer.setWorkoutTypes(findWorkoutTypes(request.workoutTypeIds()));
@@ -72,8 +80,11 @@ public class TrainerService {
     }
 
     private Trainer find(Long id) {
-        return trainerRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Trainer " + id + " not found"));
+        return trainerRepository.findById(id).orElseThrow(() -> notFound(id));
+    }
+
+    private ResourceNotFoundException notFound(Long id) {
+        return new ResourceNotFoundException("Trainer " + id + " not found");
     }
 
     private Set<WorkoutType> findWorkoutTypes(Set<Long> ids) {
