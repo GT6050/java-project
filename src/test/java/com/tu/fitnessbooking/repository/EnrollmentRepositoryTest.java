@@ -155,6 +155,41 @@ class EnrollmentRepositoryTest {
         assertThat(Hibernate.isInitialized(found.getTrainingSession().getGym())).isTrue();
     }
 
+    @Test
+    void findsLockKeysWithoutLoadingTheEnrollment() {
+        Enrollment saved = enrollmentRepository.saveAndFlush(enrollment());
+        entityManager.clear();
+
+        EnrollmentRepository.LockKeys keys = enrollmentRepository.findLockKeys(saved.getId()).orElseThrow();
+
+        assertThat(keys.getSessionId()).isEqualTo(session.getId());
+        assertThat(keys.getCardId()).isEqualTo(card.getId());
+        assertThat(enrollmentRepository.findLockKeys(saved.getId() + 100)).isEmpty();
+        assertThat(enrollmentRepository.findByIdForUpdate(saved.getId())).isPresent();
+    }
+
+    @Test
+    void findsCardsAndEnrollmentsOfActiveEnrollmentsInSession() {
+        Enrollment active = enrollmentRepository.saveAndFlush(enrollment());
+        Member other = new Member();
+        other.setFirstName("Maria");
+        other.setLastName("Ivanova");
+        other.setEmail("maria.ivanova@example.com");
+        entityManager.persist(other);
+        Enrollment cancelled = enrollment();
+        cancelled.setMember(other);
+        cancelled.setStatus(EnrollmentStatus.CANCELLED);
+        enrollmentRepository.saveAndFlush(cancelled);
+        entityManager.clear();
+
+        assertThat(enrollmentRepository.findCardIds(session.getId(), EnrollmentStatus.ENROLLED))
+                .containsExactly(card.getId());
+        assertThat(enrollmentRepository.findByTrainingSessionIdAndStatus(session.getId(), EnrollmentStatus.ENROLLED))
+                .extracting(Enrollment::getId).containsExactly(active.getId());
+        assertThat(enrollmentRepository.findByMemberIdAndTrainingSessionId(other.getId(), session.getId()))
+                .get().extracting(Enrollment::getStatus).isEqualTo(EnrollmentStatus.CANCELLED);
+    }
+
     private Enrollment enrollment() {
         Enrollment enrollment = new Enrollment();
         enrollment.setMember(member);

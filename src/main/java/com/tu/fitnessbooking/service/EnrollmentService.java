@@ -3,6 +3,7 @@ package com.tu.fitnessbooking.service;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import org.springframework.data.domain.Page;
@@ -38,6 +39,7 @@ public class EnrollmentService {
     private final TrainingSessionRepository sessionRepository;
     private final MembershipCardRepository cardRepository;
     private final EnrollmentMapper enrollmentMapper;
+    private final CancellationPolicy cancellationPolicy;
     private final Clock clock;
 
     /**
@@ -85,11 +87,83 @@ public class EnrollmentService {
         return enrollmentMapper.toResponse(enrollmentRepository.saveAndFlush(enrollment));
     }
 
+    @Transactional
+    public EnrollmentResponse cancel(Long id) {
+        EnrollmentRepository.LockKeys keys = findLockKeys(id);
+        TrainingSession session = sessionRepository.findByIdForUpdate(keys.getSessionId())
+                .orElseThrow(() -> sessionNotFound(keys.getSessionId()));
+        MembershipCard card = cardRepository.findByIdForUpdate(keys.getCardId())
+                .orElseThrow(() -> new ResourceNotFoundException("Membership card " + keys.getCardId() + " not found"));
+        Enrollment enrollment = lockEnrollment(id);
+        if (!enrollment.getMembershipCard().getId().equals(card.getId())) {
+            throw new ConflictException("Enrollment " + id + " was changed by another request, try again");
+        }
+        requireEnrolled(enrollment);
+
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (!session.getStartsAt().isAfter(now)) {
+            throw new ConflictException("Training session " + session.getId() + " has already started");
+        }
+        session.setAvailableSpots(session.getAvailableSpots() + 1);
+        if (cancellationPolicy.returnsVisit(now, session.getStartsAt())) {
+            enrollment.setStatus(EnrollmentStatus.CANCELLED);
+            returnVisit(card, now.toLocalDate());
+        } else {
+            enrollment.setStatus(EnrollmentStatus.LATE_CANCELLED);
+        }
+        enrollment.setCancelledAt(now);
+        return enrollmentMapper.toResponse(enrollmentRepository.saveAndFlush(enrollment));
+    }
+
+    @Transactional
+    public EnrollmentResponse checkIn(Long id) {
+        EnrollmentRepository.LockKeys keys = findLockKeys(id);
+        TrainingSession session = sessionRepository.findByIdForUpdate(keys.getSessionId())
+                .orElseThrow(() -> sessionNotFound(keys.getSessionId()));
+        Enrollment enrollment = lockEnrollment(id);
+        requireEnrolled(enrollment);
+
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (!cancellationPolicy.allowsCheckIn(now, session.getStartsAt(), session.getEndsAt())) {
+            throw new ConflictException("Check-in is open from 15 minutes before the start until the end");
+        }
+        enrollment.setStatus(EnrollmentStatus.ATTENDED);
+        enrollment.setCheckedInAt(now);
+        return enrollmentMapper.toResponse(enrollmentRepository.saveAndFlush(enrollment));
+    }
+
+    /**
+     * Cancels every active enrollment of a session that is being cancelled and gives the visits back.
+     * Runs inside the caller's transaction, which has already locked the session.
+     *
+     * @return the number of cancelled enrollments
+     */
+    @Transactional
+    public int cancelAllForSession(Long sessionId) {
+        TrainingSession session = sessionRepository.findByIdForUpdate(sessionId)
+                .orElseThrow(() -> sessionNotFound(sessionId));
+        // Cards are locked in id order, so two cancellations that share cards cannot block each other
+        for (Long cardId : enrollmentRepository.findCardIds(sessionId, EnrollmentStatus.ENROLLED)) {
+            cardRepository.findByIdForUpdate(cardId);
+        }
+        LocalDateTime now = LocalDateTime.now(clock);
+        List<Enrollment> enrollments = enrollmentRepository.findByTrainingSessionIdAndStatus(sessionId,
+                EnrollmentStatus.ENROLLED);
+        for (Enrollment enrollment : enrollments) {
+            enrollment.setStatus(EnrollmentStatus.CANCELLED);
+            enrollment.setCancelledAt(now);
+            returnVisit(enrollment.getMembershipCard(), now.toLocalDate());
+        }
+        session.setAvailableSpots(session.getAvailableSpots() + enrollments.size());
+        enrollmentRepository.flush();
+        return enrollments.size();
+    }
+
     @Transactional(readOnly = true)
     public EnrollmentResponse get(Long id) {
         return enrollmentRepository.findWithDetailsById(id)
                 .map(enrollmentMapper::toResponse)
-                .orElseThrow(() -> new ResourceNotFoundException("Enrollment " + id + " not found"));
+                .orElseThrow(() -> enrollmentNotFound(id));
     }
 
     @Transactional(readOnly = true)
@@ -125,6 +199,31 @@ public class EnrollmentService {
                 && card.getRemainingVisits() > 0
                 && !card.getValidFrom().isAfter(day)
                 && !card.getValidUntil().isBefore(day);
+    }
+
+    private void returnVisit(MembershipCard card, LocalDate today) {
+        card.setRemainingVisits(card.getRemainingVisits() + 1);
+        if (card.getStatus() == CardStatus.USED_UP && !card.getValidUntil().isBefore(today)) {
+            card.setStatus(CardStatus.ACTIVE);
+        }
+    }
+
+    private EnrollmentRepository.LockKeys findLockKeys(Long id) {
+        return enrollmentRepository.findLockKeys(id).orElseThrow(() -> enrollmentNotFound(id));
+    }
+
+    private Enrollment lockEnrollment(Long id) {
+        return enrollmentRepository.findByIdForUpdate(id).orElseThrow(() -> enrollmentNotFound(id));
+    }
+
+    private void requireEnrolled(Enrollment enrollment) {
+        if (enrollment.getStatus() != EnrollmentStatus.ENROLLED) {
+            throw new ConflictException("Enrollment " + enrollment.getId() + " is " + enrollment.getStatus());
+        }
+    }
+
+    private ResourceNotFoundException enrollmentNotFound(Long id) {
+        return new ResourceNotFoundException("Enrollment " + id + " not found");
     }
 
     private boolean isCancelled(Enrollment enrollment) {
