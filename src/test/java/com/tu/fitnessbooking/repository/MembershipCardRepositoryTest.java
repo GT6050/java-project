@@ -91,6 +91,40 @@ class MembershipCardRepositoryTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    void findsUsableCardsExpiringFirst() {
+        MembershipCard later = cardRepository.save(card(8, TODAY.minusDays(5), TODAY.plusDays(40)));
+        MembershipCard sooner = cardRepository.save(card(2, TODAY.minusDays(20), TODAY.plusDays(3)));
+        cardRepository.save(card(0, TODAY.minusDays(5), TODAY.plusDays(30)));
+        cardRepository.save(card(5, TODAY.minusDays(40), TODAY.minusDays(1)));
+        cardRepository.save(card(5, TODAY.plusDays(1), TODAY.plusDays(31)));
+        MembershipCard usedUp = card(4, TODAY.minusDays(5), TODAY.plusDays(25));
+        usedUp.setStatus(CardStatus.USED_UP);
+        cardRepository.save(usedUp);
+        cardRepository.flush();
+
+        assertThat(cardRepository.findUsableCardIds(member.getId(), TODAY))
+                .containsExactly(sooner.getId(), later.getId());
+        assertThat(cardRepository.findUsableCardIds(member.getId() + 100, TODAY)).isEmpty();
+    }
+
+    @Test
+    void cardExpiringOnTheSessionDayIsStillUsable() {
+        MembershipCard card = cardRepository.saveAndFlush(card(3, TODAY.minusDays(29), TODAY));
+
+        assertThat(cardRepository.findUsableCardIds(member.getId(), TODAY)).containsExactly(card.getId());
+        assertThat(cardRepository.findUsableCardIds(member.getId(), TODAY.plusDays(1))).isEmpty();
+    }
+
+    @Test
+    void findByIdForUpdateLoadsTheCard() {
+        MembershipCard saved = cardRepository.saveAndFlush(card(8, TODAY, TODAY.plusDays(30)));
+        entityManager.clear();
+
+        assertThat(cardRepository.findByIdForUpdate(saved.getId())).get()
+                .extracting(MembershipCard::getRemainingVisits).isEqualTo(8);
+    }
+
     private MembershipCard card(int remainingVisits, LocalDate validFrom, LocalDate validUntil) {
         MembershipCard card = new MembershipCard();
         card.setMember(member);

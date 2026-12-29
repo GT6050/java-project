@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -32,6 +33,7 @@ import com.tu.fitnessbooking.model.TrainingSession;
 import com.tu.fitnessbooking.model.WorkoutType;
 import com.tu.fitnessbooking.repository.EnrollmentRepository;
 import com.tu.fitnessbooking.repository.MemberRepository;
+import com.tu.fitnessbooking.repository.MembershipCardRepository;
 import com.tu.fitnessbooking.repository.TrainingSessionRepository;
 
 @ExtendWith(MockitoExtension.class)
@@ -49,12 +51,15 @@ class EnrollmentServiceTest {
     @Mock
     private TrainingSessionRepository sessionRepository;
 
+    @Mock
+    private MembershipCardRepository cardRepository;
+
     private EnrollmentService enrollmentService;
 
     @BeforeEach
     void setUp() {
         enrollmentService = new EnrollmentService(enrollmentRepository, memberRepository, sessionRepository,
-                Mappers.getMapper(EnrollmentMapper.class));
+                cardRepository, Mappers.getMapper(EnrollmentMapper.class), Clock.systemDefaultZone());
     }
 
     @Test
