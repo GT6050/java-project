@@ -125,6 +125,18 @@ class MembershipCardRepositoryTest {
                 .extracting(MembershipCard::getRemainingVisits).isEqualTo(8);
     }
 
+    @Test
+    void findsActiveCardsThatExpiredBeforeToday() {
+        MembershipCard expired = cardRepository.save(card(3, TODAY.minusDays(31), TODAY.minusDays(1)));
+        cardRepository.save(card(3, TODAY.minusDays(30), TODAY));
+        MembershipCard usedUp = card(0, TODAY.minusDays(40), TODAY.minusDays(10));
+        usedUp.setStatus(CardStatus.USED_UP);
+        cardRepository.save(usedUp);
+        cardRepository.flush();
+
+        assertThat(cardRepository.findExpiredActiveCardIds(TODAY)).containsExactly(expired.getId());
+    }
+
     private MembershipCard card(int remainingVisits, LocalDate validFrom, LocalDate validUntil) {
         MembershipCard card = new MembershipCard();
         card.setMember(member);

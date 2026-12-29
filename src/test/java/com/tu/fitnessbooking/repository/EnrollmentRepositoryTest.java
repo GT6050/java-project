@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Set;
 
 import org.hibernate.Hibernate;
@@ -29,6 +30,7 @@ import com.tu.fitnessbooking.model.Gym;
 import com.tu.fitnessbooking.model.Member;
 import com.tu.fitnessbooking.model.MembershipCard;
 import com.tu.fitnessbooking.model.Trainer;
+import com.tu.fitnessbooking.model.SessionStatus;
 import com.tu.fitnessbooking.model.TrainingSession;
 import com.tu.fitnessbooking.model.WorkoutLevel;
 import com.tu.fitnessbooking.model.WorkoutType;
@@ -188,6 +190,31 @@ class EnrollmentRepositoryTest {
                 .extracting(Enrollment::getId).containsExactly(active.getId());
         assertThat(enrollmentRepository.findByMemberIdAndTrainingSessionId(other.getId(), session.getId()))
                 .get().extracting(Enrollment::getStatus).isEqualTo(EnrollmentStatus.CANCELLED);
+    }
+
+    @Test
+    void countsActiveEnrollmentsOfMemberOnOneDay() {
+        enrollmentRepository.saveAndFlush(enrollment());
+        List<EnrollmentStatus> counted = List.of(EnrollmentStatus.ENROLLED, EnrollmentStatus.ATTENDED);
+        LocalDateTime day = START.toLocalDate().atStartOfDay();
+
+        assertThat(enrollmentRepository.countForMemberOnDay(member.getId(), counted, day, day.plusDays(1)))
+                .isEqualTo(1);
+        assertThat(enrollmentRepository.countForMemberOnDay(member.getId(), counted, day.plusDays(1),
+                day.plusDays(2))).isZero();
+        assertThat(enrollmentRepository.countForMemberOnDay(member.getId(), List.of(EnrollmentStatus.CANCELLED),
+                day, day.plusDays(1))).isZero();
+    }
+
+    @Test
+    void findsScheduledSessionsThatHaveEnded() {
+        assertThat(enrollmentRepository.findEndedScheduledSessionIds(START.plusMinutes(59))).isEmpty();
+        assertThat(enrollmentRepository.findEndedScheduledSessionIds(START.plusHours(1)))
+                .containsExactly(session.getId());
+
+        session.setStatus(SessionStatus.CANCELLED);
+        entityManager.flush();
+        assertThat(enrollmentRepository.findEndedScheduledSessionIds(START.plusDays(1))).isEmpty();
     }
 
     private Enrollment enrollment() {

@@ -205,6 +205,25 @@ class EnrollmentEnrollTest {
     }
 
     @Test
+    void rejectsThirdEnrollmentOnTheSameDay() {
+        when(enrollmentRepository.countForMemberOnDay(1L, List.of(EnrollmentStatus.ENROLLED, EnrollmentStatus.ATTENDED),
+                SESSION_DAY.atStartOfDay(), SESSION_DAY.plusDays(1).atStartOfDay())).thenReturn(2L);
+
+        assertThatThrownBy(() -> enrollmentService.enroll(REQUEST))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("already has 2 enrollments");
+        verify(enrollmentRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
+    void allowsSecondEnrollmentOnTheSameDay() {
+        when(enrollmentRepository.countForMemberOnDay(1L, List.of(EnrollmentStatus.ENROLLED, EnrollmentStatus.ATTENDED),
+                SESSION_DAY.atStartOfDay(), SESSION_DAY.plusDays(1).atStartOfDay())).thenReturn(1L);
+
+        assertThat(enrollmentService.enroll(REQUEST).status()).isEqualTo(EnrollmentStatus.ENROLLED);
+    }
+
+    @Test
     void rejectsUnknownMember() {
         when(memberRepository.findById(1L)).thenReturn(Optional.empty());
 
