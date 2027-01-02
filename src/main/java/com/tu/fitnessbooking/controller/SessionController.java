@@ -84,6 +84,16 @@ public class SessionController {
         return sessionService.update(id, request);
     }
 
+    @PostMapping("/{id}/cancel")
+    @Operation(summary = "Cancel a scheduled training session",
+            description = "Cancels its active enrollments and gives the visits back to the members' cards.")
+    @ApiResponse(responseCode = "200", description = "Training session cancelled")
+    @ApiResponse(responseCode = "404", description = "Training session not found")
+    @ApiResponse(responseCode = "409", description = "The session is already cancelled or completed")
+    public SessionResponse cancel(@PathVariable Long id) {
+        return sessionService.cancel(id);
+    }
+
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(summary = "Delete a training session without enrollments")
