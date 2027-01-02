@@ -2,16 +2,22 @@ package com.tu.fitnessbooking.controller;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PagedModel;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.tu.fitnessbooking.dto.EnrollmentRequest;
 import com.tu.fitnessbooking.dto.EnrollmentResponse;
 import com.tu.fitnessbooking.service.EnrollmentService;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 
 @RestController
@@ -20,6 +26,19 @@ import lombok.RequiredArgsConstructor;
 public class EnrollmentController {
 
     private final EnrollmentService enrollmentService;
+
+    @PostMapping("/api/enrollments")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Operation(summary = "Enroll a member in a training session",
+            description = "Takes one spot of the session and one visit of the member's card that expires first.")
+    @ApiResponse(responseCode = "201", description = "Member enrolled")
+    @ApiResponse(responseCode = "400", description = "Invalid request")
+    @ApiResponse(responseCode = "404", description = "Member or training session not found")
+    @ApiResponse(responseCode = "409", description = "No free spots, no valid card, already enrolled, "
+            + "or the session is cancelled or has started")
+    public EnrollmentResponse enroll(@Valid @RequestBody EnrollmentRequest request) {
+        return enrollmentService.enroll(request);
+    }
 
     @GetMapping("/api/enrollments/{id}")
     @Operation(summary = "Get an enrollment with its session and card")

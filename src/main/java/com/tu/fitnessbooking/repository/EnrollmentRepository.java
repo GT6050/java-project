@@ -23,4 +23,6 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, Long> {
             "membershipCard.cardPlan" })
     Page<Enrollment> findByTrainingSessionId(Long trainingSessionId, Pageable pageable);
 
+    Optional<Enrollment> findByMemberIdAndTrainingSessionId(Long memberId, Long trainingSessionId);
+
 }
