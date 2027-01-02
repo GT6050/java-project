@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.util.stream.Stream;
 
+import org.hibernate.query.sqm.UnknownPathException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -19,6 +20,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.http.MediaType;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.context.ActiveProfiles;
@@ -48,6 +50,9 @@ class GlobalExceptionHandlerTest {
                         "The record was changed by another request, try again"),
                 Arguments.of(new DataIntegrityViolationException("uk_secret"), 409,
                         "The request conflicts with existing data"),
+                Arguments.of(new InvalidDataAccessApiUsageException("secret",
+                        new IllegalArgumentException(new UnknownPathException("secret"))), 400, "Unknown sort property"),
+                Arguments.of(new InvalidDataAccessApiUsageException("secret"), 500, "Unexpected error"),
                 Arguments.of(new IllegalStateException("secret"), 500, "Unexpected error"));
     }
 

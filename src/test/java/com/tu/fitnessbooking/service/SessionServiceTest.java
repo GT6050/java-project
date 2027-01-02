@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import java.util.Set;
@@ -18,9 +19,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mapstruct.factory.Mappers;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 import com.tu.fitnessbooking.dto.SessionRequest;
 import com.tu.fitnessbooking.dto.SessionResponse;
+import com.tu.fitnessbooking.exception.BadRequestException;
 import com.tu.fitnessbooking.exception.ConflictException;
 import com.tu.fitnessbooking.exception.ResourceNotFoundException;
 import com.tu.fitnessbooking.mapper.SessionMapper;
@@ -78,6 +82,24 @@ class SessionServiceTest {
 
         sessionService = new SessionService(sessionRepository, gymRepository, trainerRepository,
                 workoutTypeRepository, Mappers.getMapper(SessionMapper.class));
+    }
+
+    @Test
+    void searchIncludesTheLastDayAndIgnoresBlankCity() {
+        LocalDate day = START.toLocalDate();
+        Pageable pageable = Pageable.ofSize(10);
+        when(sessionRepository.search(null, null, null, day.atStartOfDay(), day.plusDays(1).atStartOfDay(), true,
+                pageable)).thenReturn(Page.empty());
+
+        assertThat(sessionService.search(" ", null, null, day, day, true, pageable)).isEmpty();
+    }
+
+    @Test
+    void searchRejectsReversedPeriod() {
+        LocalDate day = START.toLocalDate();
+
+        assertThatThrownBy(() -> sessionService.search(null, null, null, day, day.minusDays(1), false,
+                Pageable.ofSize(10))).isInstanceOf(BadRequestException.class);
     }
 
     @Test

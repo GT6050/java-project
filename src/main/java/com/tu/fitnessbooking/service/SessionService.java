@@ -1,12 +1,16 @@
 package com.tu.fitnessbooking.service;
 
+import java.time.LocalDate;
+
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import com.tu.fitnessbooking.dto.SessionRequest;
 import com.tu.fitnessbooking.dto.SessionResponse;
+import com.tu.fitnessbooking.exception.BadRequestException;
 import com.tu.fitnessbooking.exception.ConflictException;
 import com.tu.fitnessbooking.exception.ResourceNotFoundException;
 import com.tu.fitnessbooking.mapper.SessionMapper;
@@ -49,6 +53,18 @@ public class SessionService {
     @Transactional(readOnly = true)
     public Page<SessionResponse> list(Pageable pageable) {
         return sessionRepository.findAll(pageable).map(sessionMapper::toResponse);
+    }
+
+    // Every filter is optional and the last day of the period is included
+    @Transactional(readOnly = true)
+    public Page<SessionResponse> search(String city, Long workoutTypeId, Long trainerId, LocalDate from, LocalDate to,
+            boolean onlyAvailable, Pageable pageable) {
+        if (from != null && to != null && to.isBefore(from)) {
+            throw new BadRequestException("The end of the period is before its start");
+        }
+        return sessionRepository.search(StringUtils.hasText(city) ? city.trim() : null, workoutTypeId, trainerId,
+                from == null ? null : from.atStartOfDay(), to == null ? null : to.plusDays(1).atStartOfDay(),
+                onlyAvailable, pageable).map(sessionMapper::toResponse);
     }
 
     @Transactional

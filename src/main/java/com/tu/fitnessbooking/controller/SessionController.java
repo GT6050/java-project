@@ -1,6 +1,9 @@
 package com.tu.fitnessbooking.controller;
 
+import java.time.LocalDate;
+
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.data.web.PagedModel;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -10,6 +13,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -54,6 +58,20 @@ public class SessionController {
     @Operation(summary = "List training sessions page by page")
     public PagedModel<SessionResponse> list(Pageable pageable) {
         return new PagedModel<>(sessionService.list(pageable));
+    }
+
+    @GetMapping("/search")
+    @Operation(summary = "Search scheduled training sessions",
+            description = "All filters are optional. The period includes both days.")
+    @ApiResponse(responseCode = "200", description = "Matching sessions, the earliest first unless sort is given")
+    @ApiResponse(responseCode = "400", description = "Invalid parameter or the period ends before it starts")
+    public PagedModel<SessionResponse> search(@RequestParam(required = false) String city,
+            @RequestParam(required = false) Long workoutTypeId, @RequestParam(required = false) Long trainerId,
+            @RequestParam(required = false) LocalDate from, @RequestParam(required = false) LocalDate to,
+            @RequestParam(defaultValue = "false") boolean onlyAvailable,
+            @PageableDefault(sort = "startsAt") Pageable pageable) {
+        return new PagedModel<>(
+                sessionService.search(city, workoutTypeId, trainerId, from, to, onlyAvailable, pageable));
     }
 
     @PutMapping("/{id}")
