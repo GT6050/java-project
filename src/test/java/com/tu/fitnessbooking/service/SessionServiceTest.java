@@ -56,6 +56,9 @@ class SessionServiceTest {
     @Mock
     private WorkoutTypeRepository workoutTypeRepository;
 
+    @Mock
+    private EnrollmentService enrollmentService;
+
     private Gym gym;
     private Trainer trainer;
     private WorkoutType yoga;
@@ -81,7 +84,7 @@ class SessionServiceTest {
         lenient().when(workoutTypeRepository.findById(3L)).thenReturn(Optional.of(yoga));
 
         sessionService = new SessionService(sessionRepository, gymRepository, trainerRepository,
-                workoutTypeRepository, Mappers.getMapper(SessionMapper.class));
+                workoutTypeRepository, Mappers.getMapper(SessionMapper.class), enrollmentService);
     }
 
     @Test

@@ -35,6 +35,7 @@ public class SessionService {
     private final TrainerRepository trainerRepository;
     private final WorkoutTypeRepository workoutTypeRepository;
     private final SessionMapper sessionMapper;
+    private final EnrollmentService enrollmentService;
 
     @Transactional
     public SessionResponse create(SessionRequest request) {
@@ -69,12 +70,18 @@ public class SessionService {
 
     @Transactional
     public SessionResponse update(Long id, SessionRequest request) {
-        TrainingSession session = findForUpdate(id);
-        if (session.getStatus() != SessionStatus.SCHEDULED) {
-            throw new ConflictException("Training session " + id + " is " + session.getStatus());
-        }
+        TrainingSession session = findScheduledForUpdate(id);
         apply(request, session, session.getCapacity() - session.getAvailableSpots());
         return sessionMapper.toResponse(sessionRepository.saveAndFlush(session));
+    }
+
+    // One transaction, so the session is never cancelled without giving the visits back
+    @Transactional
+    public SessionResponse cancel(Long id) {
+        TrainingSession session = findScheduledForUpdate(id);
+        session.setStatus(SessionStatus.CANCELLED);
+        enrollmentService.cancelAllForSession(id);
+        return sessionMapper.toResponse(session);
     }
 
     // Cancelled enrollments free their spot but still reference the session, the foreign key rejects those
@@ -114,6 +121,14 @@ public class SessionService {
         session.setEndsAt(request.endsAt());
         session.setCapacity(request.capacity());
         session.setAvailableSpots(request.capacity() - takenSpots);
+    }
+
+    private TrainingSession findScheduledForUpdate(Long id) {
+        TrainingSession session = findForUpdate(id);
+        if (session.getStatus() != SessionStatus.SCHEDULED) {
+            throw new ConflictException("Training session " + id + " is " + session.getStatus());
+        }
+        return session;
     }
 
     private TrainingSession findForUpdate(Long id) {
