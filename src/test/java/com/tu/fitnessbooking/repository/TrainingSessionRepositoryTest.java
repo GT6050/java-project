@@ -3,6 +3,7 @@ package com.tu.fitnessbooking.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Set;
@@ -17,11 +18,18 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Pageable;
 import org.springframework.test.context.ActiveProfiles;
 
 import com.tu.fitnessbooking.config.JpaAuditingConfig;
+import com.tu.fitnessbooking.dto.TopTrainerResponse;
+import com.tu.fitnessbooking.model.CardPlan;
+import com.tu.fitnessbooking.model.Enrollment;
+import com.tu.fitnessbooking.model.EnrollmentStatus;
 import com.tu.fitnessbooking.model.Gym;
+import com.tu.fitnessbooking.model.Member;
+import com.tu.fitnessbooking.model.MembershipCard;
 import com.tu.fitnessbooking.model.SessionStatus;
 import com.tu.fitnessbooking.model.Trainer;
 import com.tu.fitnessbooking.model.TrainingSession;
@@ -190,6 +198,78 @@ class TrainingSessionRepositoryTest {
         assertThat(search("Plovdiv", pilates.getId(), maria.getId(), START, START.plusDays(2), true))
                 .containsExactly(other);
         assertThat(search("Sofia", pilates.getId(), null, null, null, false)).isEmpty();
+    }
+
+    @Test
+    void reportCountsSessionsAndAttendedMembersSeparately() {
+        Trainer maria = new Trainer();
+        maria.setFirstName("Maria");
+        maria.setLastName("Ivanova");
+        maria.setEmail("maria@example.com");
+        maria.setWorkoutTypes(Set.of(yoga));
+        entityManager.persist(maria);
+
+        TrainingSession first = session(START, START.plusHours(1), 10, 6);
+        TrainingSession second = session(START.plusDays(1), START.plusDays(1).plusHours(1), 10, 7);
+        TrainingSession mariasFirst = session(START, START.plusHours(1), 4, 3);
+        TrainingSession mariasSecond = session(START.plusDays(1), START.plusDays(1).plusHours(1), 4, 4);
+        TrainingSession mariasThird = session(START.plusDays(1).plusHours(2), START.plusDays(1).plusHours(3), 4, 4);
+        TrainingSession afterPeriod = session(START.plusDays(5), START.plusDays(5).plusHours(1), 10, 9);
+        List.of(mariasFirst, mariasSecond, mariasThird).forEach(session -> session.setTrainer(maria));
+        List.of(first, second, mariasFirst, mariasSecond, mariasThird, afterPeriod)
+                .forEach(session -> session.setStatus(SessionStatus.COMPLETED));
+        TrainingSession scheduled = session(START.plusHours(2), START.plusHours(3), 10, 9);
+        sessionRepository.saveAllAndFlush(
+                List.of(first, second, mariasFirst, mariasSecond, mariasThird, afterPeriod, scheduled));
+
+        List<MembershipCard> cards = List.of(card("a"), card("b"), card("c"), card("d"));
+        for (MembershipCard card : cards.subList(0, 3)) {
+            enroll(card, first, EnrollmentStatus.ATTENDED);
+            enroll(card, second, EnrollmentStatus.ATTENDED);
+        }
+        enroll(cards.get(3), first, EnrollmentStatus.NO_SHOW);
+        enroll(cards.get(3), mariasFirst, EnrollmentStatus.ATTENDED);
+        enroll(cards.get(3), afterPeriod, EnrollmentStatus.ATTENDED);
+        enroll(cards.get(3), scheduled, EnrollmentStatus.ATTENDED);
+        entityManager.flush();
+
+        TopTrainerResponse ivanRow = new TopTrainerResponse(trainer.getId(), "Ivan Petrov", 2, 6, 30.0);
+        TopTrainerResponse mariaRow = new TopTrainerResponse(maria.getId(), "Maria Ivanova", 3, 1, 8.3);
+        LocalDateTime before = START.plusDays(2);
+        assertThat(sessionRepository.findTopTrainers(START, before, Limit.of(10))).containsExactly(ivanRow, mariaRow);
+        assertThat(sessionRepository.findTopTrainers(START, before, Limit.of(1))).containsExactly(ivanRow);
+        assertThat(sessionRepository.findTopTrainers(START.minusDays(2), START, Limit.of(10))).isEmpty();
+    }
+
+    private void enroll(MembershipCard card, TrainingSession session, EnrollmentStatus status) {
+        Enrollment enrollment = new Enrollment();
+        enrollment.setMember(card.getMember());
+        enrollment.setMembershipCard(card);
+        enrollment.setTrainingSession(session);
+        enrollment.setStatus(status);
+        entityManager.persist(enrollment);
+    }
+
+    private MembershipCard card(String name) {
+        Member member = new Member();
+        member.setFirstName("Member");
+        member.setLastName(name);
+        member.setEmail(name + "@example.com");
+        entityManager.persist(member);
+        CardPlan cardPlan = new CardPlan();
+        cardPlan.setName("Plan " + name);
+        cardPlan.setVisits(8);
+        cardPlan.setValidityDays(30);
+        cardPlan.setPrice(new BigDecimal("64.00"));
+        entityManager.persist(cardPlan);
+        MembershipCard card = new MembershipCard();
+        card.setMember(member);
+        card.setCardPlan(cardPlan);
+        card.setRemainingVisits(8);
+        card.setValidFrom(START.toLocalDate());
+        card.setValidUntil(START.toLocalDate().plusDays(30));
+        card.setPricePaid(cardPlan.getPrice());
+        return entityManager.persist(card);
     }
 
     private List<TrainingSession> search(String city, Long workoutTypeId, Long trainerId, LocalDateTime from,
