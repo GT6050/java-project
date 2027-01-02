@@ -34,6 +34,10 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class EnrollmentService {
 
+    static final int DAILY_LIMIT = 2;
+    private static final List<EnrollmentStatus> COUNTED_FOR_LIMIT = List.of(EnrollmentStatus.ENROLLED,
+            EnrollmentStatus.ATTENDED);
+
     private final EnrollmentRepository enrollmentRepository;
     private final MemberRepository memberRepository;
     private final TrainingSessionRepository sessionRepository;
@@ -68,7 +72,15 @@ public class EnrollmentService {
             throw new ConflictException("No free spots");
         }
 
-        MembershipCard card = lockUsableCard(member.getId(), session.getStartsAt().toLocalDate());
+        LocalDate day = session.getStartsAt().toLocalDate();
+        MembershipCard card = lockUsableCard(member.getId(), day);
+        // Counted after the card lock, so two enrollments of the member with the same card run one after the other
+        long sameDay = enrollmentRepository.countForMemberOnDay(member.getId(), COUNTED_FOR_LIMIT,
+                day.atStartOfDay(), day.plusDays(1).atStartOfDay());
+        if (sameDay >= DAILY_LIMIT) {
+            throw new ConflictException("Member " + member.getId() + " already has " + DAILY_LIMIT
+                    + " enrollments on " + day);
+        }
 
         session.setAvailableSpots(session.getAvailableSpots() - 1);
         card.setRemainingVisits(card.getRemainingVisits() - 1);
@@ -157,6 +169,28 @@ public class EnrollmentService {
         session.setAvailableSpots(session.getAvailableSpots() + enrollments.size());
         enrollmentRepository.flush();
         return enrollments.size();
+    }
+
+    /**
+     * Marks a session that has ended as COMPLETED and the members who did not check in as NO_SHOW.
+     * The visit is not given back.
+     *
+     * @return true if the session was completed by this call
+     */
+    @Transactional
+    public boolean completeSession(Long sessionId) {
+        TrainingSession session = sessionRepository.findByIdForUpdate(sessionId).orElse(null);
+        LocalDateTime now = LocalDateTime.now(clock);
+        if (session == null || session.getStatus() != SessionStatus.SCHEDULED || session.getEndsAt().isAfter(now)) {
+            return false;
+        }
+        session.setStatus(SessionStatus.COMPLETED);
+        for (Enrollment enrollment : enrollmentRepository.findByTrainingSessionIdAndStatus(sessionId,
+                EnrollmentStatus.ENROLLED)) {
+            enrollment.setStatus(EnrollmentStatus.NO_SHOW);
+        }
+        enrollmentRepository.flush();
+        return true;
     }
 
     @Transactional(readOnly = true)

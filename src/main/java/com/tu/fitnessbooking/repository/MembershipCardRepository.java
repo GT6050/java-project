@@ -39,4 +39,7 @@ public interface MembershipCardRepository extends JpaRepository<MembershipCard, 
             """)
     List<Long> findUsableCardIds(@Param("memberId") Long memberId, @Param("day") LocalDate day);
 
+    @Query("select c.id from MembershipCard c where c.status = ACTIVE and c.validUntil < :today order by c.id")
+    List<Long> findExpiredActiveCardIds(@Param("today") LocalDate today);
+
 }

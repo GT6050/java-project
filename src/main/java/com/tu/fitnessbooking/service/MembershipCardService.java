@@ -13,6 +13,7 @@ import com.tu.fitnessbooking.exception.ConflictException;
 import com.tu.fitnessbooking.exception.ResourceNotFoundException;
 import com.tu.fitnessbooking.mapper.MembershipCardMapper;
 import com.tu.fitnessbooking.model.CardPlan;
+import com.tu.fitnessbooking.model.CardStatus;
 import com.tu.fitnessbooking.model.Member;
 import com.tu.fitnessbooking.model.MembershipCard;
 import com.tu.fitnessbooking.repository.CardPlanRepository;
@@ -50,6 +51,18 @@ public class MembershipCardService {
         card.setValidUntil(today.plusDays(cardPlan.getValidityDays()));
         card.setPricePaid(cardPlan.getPrice());
         return cardMapper.toResponse(cardRepository.save(card));
+    }
+
+    /** @return true if the card was expired by this call */
+    @Transactional
+    public boolean expireCard(Long cardId) {
+        MembershipCard card = cardRepository.findByIdForUpdate(cardId).orElse(null);
+        if (card == null || card.getStatus() != CardStatus.ACTIVE
+                || !card.getValidUntil().isBefore(LocalDate.now(clock))) {
+            return false;
+        }
+        card.setStatus(CardStatus.EXPIRED);
+        return true;
     }
 
     @Transactional(readOnly = true)

@@ -1,5 +1,7 @@
 package com.tu.fitnessbooking.repository;
 
+import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -52,6 +54,24 @@ public interface EnrollmentRepository extends JpaRepository<Enrollment, Long> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<Enrollment> findByTrainingSessionIdAndStatus(Long trainingSessionId, EnrollmentStatus status);
+
+    // A range on starts_at instead of a date function, so the same query works on PostgreSQL and H2
+    @Query("""
+            select count(e) from Enrollment e
+            where e.member.id = :memberId
+              and e.status in :statuses
+              and e.trainingSession.startsAt >= :dayStart
+              and e.trainingSession.startsAt < :nextDayStart
+            """)
+    long countForMemberOnDay(@Param("memberId") Long memberId, @Param("statuses") Collection<EnrollmentStatus> statuses,
+            @Param("dayStart") LocalDateTime dayStart, @Param("nextDayStart") LocalDateTime nextDayStart);
+
+    @Query("""
+            select s.id from TrainingSession s
+            where s.status = SCHEDULED and s.endsAt <= :now
+            order by s.id
+            """)
+    List<Long> findEndedScheduledSessionIds(@Param("now") LocalDateTime now);
 
     interface LockKeys {
 
