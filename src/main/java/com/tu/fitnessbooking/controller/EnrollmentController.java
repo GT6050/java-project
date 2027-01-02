@@ -40,6 +40,28 @@ public class EnrollmentController {
         return enrollmentService.enroll(request);
     }
 
+    @PostMapping("/api/enrollments/{id}/cancel")
+    @Operation(summary = "Cancel an enrollment",
+            description = "Frees the spot. The visit goes back to the card only when the member cancels more than "
+                    + "fitness.cancel-deadline-hours (2 by default) before the start, otherwise the enrollment "
+                    + "becomes LATE_CANCELLED.")
+    @ApiResponse(responseCode = "200", description = "Enrollment cancelled")
+    @ApiResponse(responseCode = "404", description = "Enrollment not found")
+    @ApiResponse(responseCode = "409", description = "The enrollment is not active or the session has started")
+    public EnrollmentResponse cancel(@PathVariable Long id) {
+        return enrollmentService.cancel(id);
+    }
+
+    @PostMapping("/api/enrollments/{id}/check-in")
+    @Operation(summary = "Mark that the member came to the session",
+            description = "Open from 15 minutes before the start until the end of the session.")
+    @ApiResponse(responseCode = "200", description = "Member checked in")
+    @ApiResponse(responseCode = "404", description = "Enrollment not found")
+    @ApiResponse(responseCode = "409", description = "The enrollment is not active or check-in is not open")
+    public EnrollmentResponse checkIn(@PathVariable Long id) {
+        return enrollmentService.checkIn(id);
+    }
+
     @GetMapping("/api/enrollments/{id}")
     @Operation(summary = "Get an enrollment with its session and card")
     @ApiResponse(responseCode = "200", description = "Enrollment found")

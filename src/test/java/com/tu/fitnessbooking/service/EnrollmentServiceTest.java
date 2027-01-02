@@ -59,7 +59,7 @@ class EnrollmentServiceTest {
     @BeforeEach
     void setUp() {
         enrollmentService = new EnrollmentService(enrollmentRepository, memberRepository, sessionRepository,
-                cardRepository, Mappers.getMapper(EnrollmentMapper.class), Clock.systemDefaultZone());
+                cardRepository, Mappers.getMapper(EnrollmentMapper.class), new CancellationPolicy(2), Clock.systemDefaultZone());
     }
 
     @Test

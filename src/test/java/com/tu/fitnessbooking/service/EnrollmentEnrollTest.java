@@ -75,7 +75,7 @@ class EnrollmentEnrollTest {
     @BeforeEach
     void setUp() {
         enrollmentService = new EnrollmentService(enrollmentRepository, memberRepository, sessionRepository,
-                cardRepository, Mappers.getMapper(EnrollmentMapper.class), CLOCK);
+                cardRepository, Mappers.getMapper(EnrollmentMapper.class), new CancellationPolicy(2), CLOCK);
         member = member();
         session = session(5);
         card = card(5L, 8);
