@@ -43,6 +43,22 @@ public interface TrainingSessionRepository extends JpaRepository<TrainingSession
     boolean existsOverlapping(@Param("trainerId") Long trainerId, @Param("startsAt") LocalDateTime startsAt,
             @Param("endsAt") LocalDateTime endsAt, @Param("excludedId") Long excludedId);
 
+    // PostgreSQL cannot tell the type of a null parameter without the casts
+    @EntityGraph(attributePaths = { "gym", "trainer", "workoutType" })
+    @Query("""
+            select s from TrainingSession s
+            where s.status = SCHEDULED
+              and (cast(:city as String) is null or lower(s.gym.city) = lower(cast(:city as String)))
+              and (cast(:workoutTypeId as Long) is null or s.workoutType.id = :workoutTypeId)
+              and (cast(:trainerId as Long) is null or s.trainer.id = :trainerId)
+              and (cast(:from as LocalDateTime) is null or s.startsAt >= :from)
+              and (cast(:before as LocalDateTime) is null or s.startsAt < :before)
+              and (:onlyAvailable = false or s.availableSpots > 0)
+            """)
+    Page<TrainingSession> search(@Param("city") String city, @Param("workoutTypeId") Long workoutTypeId,
+            @Param("trainerId") Long trainerId, @Param("from") LocalDateTime from,
+            @Param("before") LocalDateTime before, @Param("onlyAvailable") boolean onlyAvailable, Pageable pageable);
+
     @EntityGraph(attributePaths = { "gym", "trainer", "workoutType" })
     Optional<TrainingSession> findWithDetailsById(Long id);
 

@@ -3,7 +3,9 @@ package com.tu.fitnessbooking.exception;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.hibernate.query.sqm.UnknownPathException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.InvalidDataAccessApiUsageException;
 import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -55,6 +57,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     public ProblemDetail handleUnknownProperty(PropertyReferenceException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
                 "Unknown property '" + ex.getPropertyName() + "'");
+    }
+
+    // The same mistake in a @Query method. Its own paths are checked at startup, so only sort can be wrong
+    @ExceptionHandler(InvalidDataAccessApiUsageException.class)
+    public ProblemDetail handleInvalidQuery(InvalidDataAccessApiUsageException ex) {
+        if (ex.contains(UnknownPathException.class)) {
+            return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "Unknown sort property");
+        }
+        return handleUnexpected(ex);
     }
 
     @ExceptionHandler(Exception.class)

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +17,7 @@ import org.springframework.boot.jdbc.test.autoconfigure.AutoConfigureTestDatabas
 import org.springframework.boot.jpa.test.autoconfigure.TestEntityManager;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Pageable;
 import org.springframework.test.context.ActiveProfiles;
 
 import com.tu.fitnessbooking.config.JpaAuditingConfig;
@@ -150,6 +152,50 @@ class TrainingSessionRepositoryTest {
 
         TrainingSession locked = sessionRepository.findByIdForUpdate(saved.getId()).orElseThrow();
         assertThat(entityManager.getEntityManager().getLockMode(locked)).isEqualTo(LockModeType.PESSIMISTIC_WRITE);
+    }
+
+    @Test
+    void searchAppliesEveryFilter() {
+        Gym plovdivGym = new Gym();
+        plovdivGym.setName("Plovdiv");
+        plovdivGym.setAddress("15 Ivan Vazov St");
+        plovdivGym.setCity("Plovdiv");
+        plovdivGym.setMaxCapacity(20);
+        entityManager.persist(plovdivGym);
+        WorkoutType pilates = workoutType("Pilates");
+        entityManager.persist(pilates);
+        Trainer maria = new Trainer();
+        maria.setFirstName("Maria");
+        maria.setLastName("Ivanova");
+        maria.setEmail("maria@example.com");
+        maria.setWorkoutTypes(Set.of(pilates));
+        entityManager.persist(maria);
+
+        TrainingSession full = session(START, START.plusHours(1), 10, 0);
+        TrainingSession other = session(START.plusDays(1), START.plusDays(1).plusHours(1), 10, 4);
+        other.setGym(plovdivGym);
+        other.setWorkoutType(pilates);
+        other.setTrainer(maria);
+        TrainingSession cancelled = session(START.plusDays(2), START.plusDays(2).plusHours(1), 10, 10);
+        cancelled.setStatus(SessionStatus.CANCELLED);
+        sessionRepository.saveAllAndFlush(List.of(full, other, cancelled));
+
+        assertThat(search(null, null, null, null, null, false)).containsExactlyInAnyOrder(full, other);
+        assertThat(search("sofia", null, null, null, null, false)).containsExactly(full);
+        assertThat(search(null, pilates.getId(), null, null, null, false)).containsExactly(other);
+        assertThat(search(null, null, trainer.getId(), null, null, false)).containsExactly(full);
+        assertThat(search(null, null, null, START.plusDays(1), null, false)).containsExactly(other);
+        assertThat(search(null, null, null, null, START.plusDays(1), false)).containsExactly(full);
+        assertThat(search(null, null, null, null, null, true)).containsExactly(other);
+        assertThat(search("Plovdiv", pilates.getId(), maria.getId(), START, START.plusDays(2), true))
+                .containsExactly(other);
+        assertThat(search("Sofia", pilates.getId(), null, null, null, false)).isEmpty();
+    }
+
+    private List<TrainingSession> search(String city, Long workoutTypeId, Long trainerId, LocalDateTime from,
+            LocalDateTime before, boolean onlyAvailable) {
+        return sessionRepository.search(city, workoutTypeId, trainerId, from, before, onlyAvailable,
+                Pageable.ofSize(10)).getContent();
     }
 
     private boolean hasUpcomingOutside(Set<Long> workoutTypeIds, LocalDateTime now) {
